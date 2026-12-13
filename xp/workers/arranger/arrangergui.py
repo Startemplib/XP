@@ -168,6 +168,10 @@ ARRANGE_HOTKEYS = (
     # it stayed out of a table built by reading `bind` calls.
     ('Editing', (
         ('Duplicate the selected pages', 'Ctrl+D', None),
+        # 2026-12-13: *"I want to use the arranger to be able to move it and
+        # add a blank page inside directly."* Dispatched by keysym next to
+        # Ctrl+D, for the same reason Ctrl+D is, so it carries no sequence.
+        ('Insert a blank page', 'Ctrl+B', None),
     )),
     ('The view', (
         ('Bigger', 'Ctrl++', '<Control-plus>'),
@@ -179,7 +183,7 @@ ARRANGE_HOTKEYS = (
 )
 # The rows above with no sequence of their own, named in one place so the
 # panel test can tell "dispatched by keysym" from "advertised and not bound".
-ARRANGE_PLAIN_KEYS = ('Ctrl+D',)
+ARRANGE_PLAIN_KEYS = ('Ctrl+D', 'Ctrl+B')
 
 
 class ArrangerApp:
@@ -298,6 +302,7 @@ class ArrangerApp:
         ttk.Button(bar, text="Save as...", command=self.save_as).pack(
             side=tk.RIGHT, padx=2)
         for label, action in (("Add files...", self.ask_add_files),
+                              ("Blank page", self.insert_blank),
                               ("Delete", self.delete_selected),
                               ("Duplicate", self.duplicate_selected),
                               ("Copy", self.copy_selected),
@@ -917,7 +922,7 @@ class ArrangerApp:
         return ("Ctrl+L: mouse/keyboard · WASD/arrows focus · Alt+WASD move "
                 "selection · Ctrl+click/Space · Space live view (WASD pan, "
                 "Shift+↑/↓ zoom) · Ctrl+S save & quit · Ctrl+Shift+S save as "
-                "· Alt+Q quit · Ctrl+C/X/V · Del · Ctrl+Z/Y")
+                "· Alt+Q quit · Ctrl+C/X/V · Ctrl+B blank page · Del · Ctrl+Z/Y")
 
     # ---------------- focus, selection, and the order ----------------
     #
@@ -1306,6 +1311,7 @@ class ArrangerApp:
                 'l': self.toggle_input_control,
                 'a': self.select_all,
                 'd': self.duplicate_selected,
+                'b': self.insert_blank,
                 's': self.save_as if state & SHIFT else self.quick_save,
                 # No 'q' here. The quit key is Alt+Q, armed by
                 # xp.runtime.shutdown, and this entry was the reason a real
@@ -1519,6 +1525,63 @@ class ArrangerApp:
         made = self.arrangement.duplicate(self.arrangement.selection)
         self._say(f"duplicated {len(made)} page(s)")
         self._after_edit()
+
+    def insert_blank(self, count: int = 1) -> None:
+        """A blank sheet in the order, the size of the page it lands beside.
+
+        Where it lands is the gap a paste would use: after the selection if
+        there is one, after the focused page if there is not, and at the end
+        of an empty order -- one rule for "put something here", not a second
+        one for blanks. The new sheet is left selected and focused, so the
+        next Ctrl+B puts another one after it and Delete takes it straight
+        back out.
+        """
+        if self._preview is not None:
+            return
+        neighbour = self._reference_page()
+        width = height = None
+        if neighbour is not None:
+            try:
+                width, height = self.arrangement.source(
+                    neighbour.source).page_box(neighbour.index)
+            except Exception:          # an unreadable box is not a refusal
+                width = height = None
+        made = self.arrangement.blank_page(width, height,
+                                           self._blank_gap(), count)
+        if not made:
+            self._say("could not insert a blank page")
+            return
+        self._set_focus(made[-1])
+        self._say(f"inserted {len(made)} blank page(s)")
+        self._after_edit()
+
+    def _reference_page(self) -> Optional[PageRef]:
+        """The page a new blank sheet takes its size from.
+
+        The last selected page, else the focused one, else the last page of
+        the order. His notebooks are PDF-backed and odd-sized, so an A4
+        default would be a visible seam; A4 is only what an empty order gets.
+        """
+        positions = self.arrangement.selected_positions()
+        if positions:
+            return self.arrangement[positions[-1]]
+        if self.focused is not None:
+            return self.arrangement.ref(self.focused)
+        if len(self.arrangement):
+            return self.arrangement[len(self.arrangement) - 1]
+        return None
+
+    def _blank_gap(self) -> Optional[int]:
+        """The `before` uid that puts a new page *after* the reference page."""
+        if self.arrangement.selection:
+            return None                # paste's own gap: after the selection
+        ref = self._reference_page()
+        if ref is None:
+            return None
+        at = self.arrangement.position(ref.uid)
+        if at is None or at + 1 >= len(self.arrangement):
+            return None
+        return self.arrangement[at + 1].uid
 
     def copy_selected(self) -> None:
         if self._preview is not None:

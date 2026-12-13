@@ -20,5 +20,5 @@ since its Tk loop is already occupied.
 package is the program.
 """
 
-__all__ = ['arrangement', 'arrangergui', 'xopp', 'thumb', 'pageart', 'preview',
+__all__ = ['arrangement', 'arrangergui', 'xopp', 'blank', 'thumb', 'pageart', 'preview',
            'writer', 'look', 'bridge']

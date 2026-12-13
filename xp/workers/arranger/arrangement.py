@@ -111,6 +111,7 @@ class Arrangement:
         self._undo: List[Tuple[Tuple[PageRef, ...], frozenset]] = []
         self._redo: List[Tuple[Tuple[PageRef, ...], frozenset]] = []
         self.clipboard: List[Tuple[int, int]] = []
+        self._blank: Optional[Source] = None
 
     # ---------------- reading ----------------
 
@@ -237,6 +238,64 @@ class Arrangement:
                 self._pages.append(PageRef(next(self._next_page), source.uid, index))
             self._selection = set()
         return source
+
+    def register_source(self, side, path=None, label: Optional[str] = None) -> Source:
+        """Import a document **without** putting its pages in the order.
+
+        `add_source` is "open this file and show me its pages"; this is the
+        other half, for a source whose pages arrive one at a time -- the
+        blank sheet below is the only one so far. Registering is not an edit:
+        nothing a person can see changed, so it consumes no undo step.
+        """
+        source = Source(next(self._next_source), path, side,
+                        label or self._label_for(path))
+        self._sources[source.uid] = source
+        return source
+
+    def insert_refs(self, source_uid: int, indexes: Iterable[int],
+                    before: Optional[int] = None) -> List[int]:
+        """Put references to those pages of that source into the order.
+
+        `before` is the uid of the page they land in front of, or None for
+        "after the selection, else at the end" -- the same gap `paste` uses,
+        because a person who just told the window where to put something
+        means the same place for both. One undo step.
+        """
+        indexes = list(indexes)
+        if not indexes or source_uid not in self._sources:
+            return []
+        at = self._paste_position(before)
+        with self._edit():
+            made = [PageRef(next(self._next_page), source_uid, index)
+                    for index in indexes]
+            self._pages[at:at] = made
+            self._selection = {ref.uid for ref in made}
+        return [ref.uid for ref in made]
+
+    def blank_page(self, width=None, height=None,
+                   before: Optional[int] = None, count: int = 1) -> List[int]:
+        """Insert `count` blank pages of that size, and select them.
+
+        The blank sheets of one arrangement share one source, so the grid
+        captions them `blank p1`, `blank p2`... and the writer sees one more
+        document rather than one document per sheet. The source is made the
+        first time a blank page is asked for and never before -- an
+        arrangement nobody inserted a blank into has no `blank` document in
+        its summary.
+        """
+        from .blank import LABEL, Blank
+
+        count = max(1, int(count))
+        if self._blank is None:
+            self._blank = self.register_source(Blank(), None, LABEL)
+        side = self._blank.side
+        indexes = [side.add(width, height) for _ in range(count)]
+        return self.insert_refs(self._blank.uid, indexes, before)
+
+    @property
+    def blank_source(self) -> Optional[Source]:
+        """The blank-page document, if any blank page was ever inserted."""
+        return self._blank
 
     def _label_for(self, path) -> str:
         stem = Path(path).stem if path is not None else 'document'
